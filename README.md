@@ -1,5 +1,7 @@
 # sml-bsp
 
+[![CI](https://github.com/sjqtentacles/sml-bsp/actions/workflows/ci.yml/badge.svg)](https://github.com/sjqtentacles/sml-bsp/actions/workflows/ci.yml)
+
 Binary Space Partitioning dungeon generator with rooms and corridors in pure Standard ML
 
 ![sml-bsp dungeon demo](assets/dungeon.png)
