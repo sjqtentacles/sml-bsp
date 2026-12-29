@@ -24,7 +24,7 @@ smlpkg sync
 (* Define the root bounding box *)
 val root = {x = 0, y = 0, w = 80, h = 50}
 
-(* Build a BSP tree: seed, max depth, min room size, root rect *)
+(* Build a BSP tree: seed, min leaf size, max depth, root rect *)
 val tree = Bsp.split 42 5 4 root
 
 (* Extract rooms and corridors *)
