@@ -46,7 +46,9 @@ val img =
             end)
         base (Bsp.rooms tree)
     val c =
-      List.foldl (fn ((x0, y0, x1, y1), img) => carve (img, x0, y0, x1, y1))
+      (* an L, as in Bsp.toGrid: along y0 to x1, then along x1 to y1 *)
+      List.foldl (fn ((x0, y0, x1, y1), img) =>
+                    carve (carve (img, x0, y0, x1, y0), x1, y0, x1, y1))
                  c (Bsp.corridors tree)
   in
     c

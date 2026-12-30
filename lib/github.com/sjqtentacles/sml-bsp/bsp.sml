@@ -6,46 +6,53 @@ struct
     = Leaf of rect
     | Split of {rect: rect, axis: axis, pos: int, left: tree, right: tree}
 
-  (* LCG using small multiplier to stay within 30-bit int range.
-     We keep seed in [0, 46340] so seed*46341 < 2^31-1. *)
-  fun lcgNext seed =
+  exception Invalid of string
+
+  (* Park-Miller "minimal standard" generator: state * 16807 mod (2^31 - 1),
+     with the state in [1, 2^31 - 2]. Schrage's split (q = 127773, r = 2836)
+     keeps every intermediate value within a 32-bit int. *)
+  fun initState seed = seed mod 2147483646 + 1
+
+  fun nextState s =
     let
-      val s = Int.abs (seed mod 46341)
-      val next = (s * 46341 + 12345) mod 1073741823
+      val t = 16807 * (s mod 127773) - 2836 * (s div 127773)
     in
-      next
+      if t > 0 then t else t + 2147483647
     end
 
   (* Generate int in [lo, hi] *)
-  fun lcgRange seed lo hi =
+  fun range state lo hi =
     let
-      val next = lcgNext seed
-      val range = hi - lo + 1
+      val next = nextState state
     in
-      (lo + (Int.abs next mod range), next)
+      (lo + next mod (hi - lo + 1), next)
     end
 
-  fun split seed minSize maxDepth r =
+  (* Returns the tree and the generator state after it, so that the right
+     subtree carries on where the left one stopped. *)
+  fun build state minSize maxDepth r =
     let
       val {x, y, w, h} = r
-      val canSplitH = h >= 2 * minSize
-      val canSplitV = w >= 2 * minSize
+      (* same as h >= 2 * minSize, without the product overflowing *)
+      val canSplitH = h div 2 >= minSize
+      val canSplitV = w div 2 >= minSize
     in
-      if maxDepth = 0 orelse (not canSplitH andalso not canSplitV)
-      then Leaf r
+      if maxDepth = 0 orelse w = 0 orelse h = 0
+         orelse (not canSplitH andalso not canSplitV)
+      then (Leaf r, state)
       else
         let
-          val (axisChoice, seed1) = lcgRange seed 0 1
+          val (axisChoice, state1) = range state 0 1
           val axis =
             if canSplitH andalso canSplitV
             then (if axisChoice = 0 then H else V)
             else if canSplitH then H
             else V
-          val (leftRect, rightRect, pos, seed2) =
+          val (leftRect, rightRect, pos, state2) =
             case axis of
               H =>
                 let
-                  val (p, s) = lcgRange seed1 (y + minSize) (y + h - minSize)
+                  val (p, s) = range state1 (y + minSize) (y + h - minSize)
                 in
                   ({x=x, y=y, w=w, h=p-y},
                    {x=x, y=p, w=w, h=y+h-p},
@@ -53,29 +60,40 @@ struct
                 end
             | V =>
                 let
-                  val (p, s) = lcgRange seed1 (x + minSize) (x + w - minSize)
+                  val (p, s) = range state1 (x + minSize) (x + w - minSize)
                 in
                   ({x=x, y=y, w=p-x, h=h},
                    {x=p, y=y, w=x+w-p, h=h},
                    p, s)
                 end
-          val leftTree  = split seed2 minSize (maxDepth - 1) leftRect
-          val rightTree = split (lcgNext seed2) minSize (maxDepth - 1) rightRect
+          val (leftTree, state3)  = build state2 minSize (maxDepth - 1) leftRect
+          val (rightTree, state4) = build state3 minSize (maxDepth - 1) rightRect
         in
-          Split {rect=r, axis=axis, pos=pos, left=leftTree, right=rightTree}
+          (Split {rect=r, axis=axis, pos=pos, left=leftTree, right=rightTree},
+           state4)
         end
     end
 
-  fun rooms (Leaf r) =
-        let
-          val {x, y, w, h} = r
-          val rx = x + 1
-          val ry = y + 1
-          val rw = Int.max (1, w - 2)
-          val rh = Int.max (1, h - 2)
-        in
-          [{x=rx, y=ry, w=rw, h=rh}]
-        end
+  fun split seed minSize maxDepth (r : rect) =
+    if minSize < 1 then raise Invalid "split: minSize must be at least 1"
+    else if #w r < 0 orelse #h r < 0
+    then raise Invalid "split: negative width or height"
+    else #1 (build (initState seed) minSize maxDepth r)
+
+  (* Inset one dimension of a leaf by a cell; a leaf 1 cell across has no
+     space for the inset, so its room is the leaf itself. *)
+  fun inset (pos, len) =
+    if len = 1 then (pos, 1) else (pos + 1, Int.max (1, len - 2))
+
+  fun rooms (Leaf {x, y, w, h}) =
+        if w < 1 orelse h < 1 then []
+        else
+          let
+            val (rx, rw) = inset (x, w)
+            val (ry, rh) = inset (y, h)
+          in
+            [{x=rx, y=ry, w=rw, h=rh}]
+          end
     | rooms (Split {left, right, ...}) = rooms left @ rooms right
 
   fun centerOf ({x, y, w, h} : rect) = (x + w div 2, y + h div 2)
@@ -95,6 +113,9 @@ struct
         end
 
   fun toGrid tree gridW gridH =
+    if gridW < 0 orelse gridH < 0
+    then raise Invalid "toGrid: negative width or height"
+    else
     let
       val grid = Array.tabulate (gridH, fn _ => Array.array (gridW, #"#"))
       fun setCell cx cy ch =
